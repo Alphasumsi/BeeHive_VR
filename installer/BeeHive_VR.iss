@@ -12,7 +12,7 @@
 ; ============================================================================
 
 #define MyAppName        "BeeHive_VR"
-#define MyAppVersion      "0.11.3"
+#define MyAppVersion      "0.11.4"
 #define MyAppPublisher    "BeeHive_VR"
 #define MyAppURL          "https://github.com/Alphasumsi/BeeHive_VR"
 #define MyAppExeName      "BeeHiveVR.exe"
