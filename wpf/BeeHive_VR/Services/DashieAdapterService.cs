@@ -760,7 +760,11 @@ public sealed class DashieAdapterService
             // Frontend (wie irsdk-node) erwartet eine ZAHL — sonst fallen alle Fahrer auf die
             // Default-Farbe (Multiclass alles eine Farbe). Vor dem Senden normalisieren.
             var rootNode = JsonNode.Parse(utf8) as JsonObject;
-            if (rootNode != null) NormalizeCarClassColors(rootNode);
+            if (rootNode != null)
+            {
+                RepairSessionText(rootNode);
+                NormalizeCarClassColors(rootNode);
+            }
             using var doc = JsonDocument.Parse(rootNode?.ToJsonString() ?? "{}");
             var element = doc.RootElement.Clone();
             _latestSessionElement = element;
@@ -831,6 +835,60 @@ public sealed class DashieAdapterService
             }
         }
     }
+
+    // Wirft bei ungültigem UTF-8, statt still U+FFFD einzusetzen.
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
+
+    /// <summary>iRacing liefert das Session-YAML als UTF-8, IRSDKSharper 1.1.6 dekodiert es
+    /// als Latin-1 ("Krämer" → "KrÃ¤mer"). Außerdem bleiben die YAML-Anführungszeichen der
+    /// Namensfelder im Wert stehen. Beides hier für den ganzen Baum korrigieren.</summary>
+    private static void RepairSessionText(JsonNode node)
+    {
+        if (node is JsonObject obj)
+        {
+            // ToArray: Werte werden während der Iteration ersetzt.
+            foreach (var (key, child) in obj.ToArray())
+            {
+                if (child is JsonValue v && v.TryGetValue<string>(out var s))
+                {
+                    var repaired = DecodeUtf8FromLatin1(s);
+                    if (key is "UserName" or "AbbrevName" or "Initials" or "TeamName")
+                        repaired = StripOuterQuotes(repaired);
+                    if (repaired != s) obj[key] = repaired;
+                }
+                else if (child != null) RepairSessionText(child);
+            }
+        }
+        else if (node is JsonArray arr)
+        {
+            for (int i = 0; i < arr.Count; i++)
+            {
+                if (arr[i] is JsonValue v && v.TryGetValue<string>(out var s))
+                {
+                    var repaired = DecodeUtf8FromLatin1(s);
+                    if (repaired != s) arr[i] = repaired;
+                }
+                else if (arr[i] is { } child) RepairSessionText(child);
+            }
+        }
+    }
+
+    // Kein gültiges UTF-8 (echtes Latin-1) oder schon korrekt dekodiert → unverändert.
+    private static string DecodeUtf8FromLatin1(string s)
+    {
+        bool hasHigh = false;
+        foreach (var c in s)
+        {
+            if (c > 0xFF) return s;
+            if (c > 0x7F) hasHigh = true;
+        }
+        if (!hasHigh) return s;
+        try { return StrictUtf8.GetString(Encoding.Latin1.GetBytes(s)); }
+        catch (DecoderFallbackException) { return s; }
+    }
+
+    private static string StripOuterQuotes(string s) =>
+        s.Length >= 2 && s[0] == '"' && s[^1] == '"' ? s[1..^1] : s;
 
     // irdashies-Telemetry-Form: { "VarName": { "value": [...] }, ... }
     private static Dictionary<string, object> BuildTelemetry(IRacingSdkData data)
